@@ -90,6 +90,16 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+// The queue is optional: without REDIS_URL the API still serves everything except asking the
+// worker to run a digest, and says so plainly instead of pretending.
+var redisUrl = builder.Configuration["REDIS_URL"] ?? builder.Configuration.GetConnectionString("Redis");
+if (!string.IsNullOrWhiteSpace(redisUrl))
+{
+    builder.Services.AddSingleton<StackExchange.Redis.IConnectionMultiplexer>(
+        _ => StackExchange.Redis.ConnectionMultiplexer.Connect(redisUrl));
+    builder.Services.AddSingleton<ShopLedger.Infrastructure.Jobs.DigestQueue>();
+}
+
 var app = builder.Build();
 
 app.UseSerilogRequestLogging();
@@ -157,6 +167,7 @@ app.MapGet("/ready", async (AppDbContext db, IConfiguration config, Cancellation
     .Produces(StatusCodes.Status503ServiceUnavailable);
 
 app.MapAuthEndpoints();
+app.MapDigestEndpoints();
 app.MapCatalogEndpoints();
 app.MapInvoiceEndpoints();
 

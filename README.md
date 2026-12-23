@@ -2,6 +2,8 @@
 
 Accounts, stock, invoices and payments for a small shop, as a REST API. Arabic-first data, English API surface, built for the kind of shop that keeps its books in a notebook today.
 
+[![ci](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/ci.yml)
+
 ASP.NET Core 10 (LTS) · EF Core 10 · PostgreSQL · JWT with rotating refresh tokens · xUnit + Testcontainers · Docker · GitHub Actions.
 
 ## What it does

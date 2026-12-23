@@ -3,6 +3,7 @@
     <Project Path="src/ShopLedger.Api/ShopLedger.Api.csproj" />
     <Project Path="src/ShopLedger.Domain/ShopLedger.Domain.csproj" />
     <Project Path="src/ShopLedger.Infrastructure/ShopLedger.Infrastructure.csproj" />
+    <Project Path="src/ShopLedger.Worker/ShopLedger.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ShopLedger.Tests/ShopLedger.Tests.csproj" />

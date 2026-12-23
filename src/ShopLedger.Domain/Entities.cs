@@ -155,3 +155,20 @@ public sealed class AuditLog
     public DateTimeOffset At { get; set; } = DateTimeOffset.UtcNow;
     public string? Data { get; set; }
 }
+
+/// <summary>
+/// One row per shop per day, written by the worker: what is low on the shelf and what is still unpaid.
+/// The unique index on (ShopId, Date) is what makes the job idempotent, so a redelivered message
+/// cannot write a second digest for the same day.
+/// </summary>
+public sealed class DailyDigest
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ShopId { get; set; }
+    public DateOnly Date { get; set; }
+    public int LowStockCount { get; set; }
+    public int UnpaidInvoiceCount { get; set; }
+    public decimal UnpaidTotal { get; set; }
+    public string Payload { get; set; } = "{}";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}

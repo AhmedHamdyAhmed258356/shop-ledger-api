@@ -1,0 +1,65 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using ShopLedger.Infrastructure;
+using ShopLedger.Infrastructure.Jobs;
+
+namespace ShopLedger.Worker;
+
+/// <summary>
+/// Enqueues one digest per shop at 02:00 Cairo time, and once at startup so the job is
+/// demonstrable without waiting for the small hours.
+/// </summary>
+public sealed class DigestScheduler : BackgroundService
+{
+    private static readonly TimeSpan CairoOffset = TimeSpan.FromHours(2);
+
+    private readonly DigestQueue _queue;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ILogger<DigestScheduler> _logger;
+
+    public DigestScheduler(DigestQueue queue, IServiceScopeFactory scopes, ILogger<DigestScheduler> logger)
+    {
+        _queue = queue;
+        _scopes = scopes;
+        _logger = logger;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await EnqueueTodayAsync(stoppingToken);
+
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            var delay = UntilNextRun();
+            _logger.LogInformation("Next digest run in {Delay}.", delay);
+            await Task.Delay(delay, stoppingToken);
+            await EnqueueTodayAsync(stoppingToken);
+        }
+    }
+
+    private static TimeSpan UntilNextRun()
+    {
+        var nowCairo = DateTimeOffset.UtcNow + CairoOffset;
+        var next = nowCairo.Date.AddDays(1).AddHours(2);
+        var delay = next - nowCairo;
+        return delay < TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : delay;
+    }
+
+    private async Task EnqueueTodayAsync(CancellationToken ct)
+    {
+        using var scope = _scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var shops = await db.Shops.AsNoTracking().Select(s => s.Id).ToListAsync(ct);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow + CairoOffset);
+
+        foreach (var shopId in shops)
+        {
+            await _queue.EnqueueAsync(new DigestJobMessage(shopId, today), ct);
+        }
+
+        _logger.LogInformation("Enqueued {Count} digest(s) for {Date}.", shops.Count, today);
+    }
+}

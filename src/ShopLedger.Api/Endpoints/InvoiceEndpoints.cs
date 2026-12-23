@@ -33,13 +33,13 @@ public static class InvoiceEndpoints
                 DateTimeOffset? to,
                 InvoiceStatus? status,
                 Guid? customerId,
-                int page,
-                int pageSize,
+                int? page,
+                int? pageSize,
                 InvoiceService service,
                 ICurrentUser user,
                 CancellationToken ct) =>
             {
-                var result = await service.ListAsync(from, to, status, customerId, page == 0 ? 1 : page, pageSize == 0 ? 20 : pageSize, user, ct);
+                var result = await service.ListAsync(from, to, status, customerId, page is null or < 1 ? 1 : page.Value, pageSize is null or < 1 or > 100 ? 20 : pageSize.Value, user, ct);
                 return Results.Ok(result);
             })
             .WithName("ListInvoices")

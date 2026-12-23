@@ -157,8 +157,19 @@ public sealed class InvoiceService
             .Include(i => i.Customer)
             .Where(i => i.ShopId == member.ShopId);
 
-        if (from is not null) invoices = invoices.Where(i => i.CreatedAt >= from);
-        if (to is not null) invoices = invoices.Where(i => i.CreatedAt <= to);
+        // Npgsql only writes a DateTimeOffset to timestamptz when it is UTC, so any offset a
+        // caller sends (Cairo is +02:00) is normalised here instead of failing inside the query.
+        if (from is not null)
+        {
+            var fromUtc = from.Value.ToUniversalTime();
+            invoices = invoices.Where(i => i.CreatedAt >= fromUtc);
+        }
+
+        if (to is not null)
+        {
+            var toUtc = to.Value.ToUniversalTime();
+            invoices = invoices.Where(i => i.CreatedAt <= toUtc);
+        }
         if (status is not null) invoices = invoices.Where(i => i.Status == status);
         if (customerId is not null) invoices = invoices.Where(i => i.CustomerId == customerId);
 

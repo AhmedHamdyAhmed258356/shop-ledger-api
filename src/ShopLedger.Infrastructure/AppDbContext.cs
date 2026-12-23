@@ -24,11 +24,20 @@ public sealed class AppDbContext : DbContext
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<ShopCounter> ShopCounters => Set<ShopCounter>();
+    public DbSet<DailyDigest> DailyDigests => Set<DailyDigest>();
 
     private Guid CurrentShopId => _currentUser.ShopId ?? Guid.Empty;
 
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<DailyDigest>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.ShopId, x.Date }).IsUnique();
+            e.Property(x => x.Payload).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.UnpaidTotal).HasPrecision(18, 2);
+        });
+
         b.Entity<Shop>(e =>
         {
             e.HasKey(x => x.Id);

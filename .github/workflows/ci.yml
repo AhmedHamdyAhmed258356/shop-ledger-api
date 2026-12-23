@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shopledger_tests
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore
+        run: dotnet restore ShopLedger.slnx
+      - name: Build
+        run: dotnet build ShopLedger.slnx --no-restore -c Release
+      - name: Test
+        env:
+          TEST_POSTGRES: Host=localhost;Port=5432;Database=shopledger_tests;Username=postgres;Password=postgres
+        run: dotnet test tests/ShopLedger.Tests --no-build -c Release --logger "console;verbosity=normal"
+      - name: Docker build
+        run: docker build -t shop-ledger-api:ci .

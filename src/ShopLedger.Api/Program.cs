@@ -126,6 +126,36 @@ app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
     }
 });
 
+app.MapGet("/ready", async (AppDbContext db, IConfiguration config, CancellationToken ct) =>
+{
+    var checks = new Dictionary<string, string>();
+    var ready = true;
+
+    try
+    {
+        var canConnect = await db.Database.CanConnectAsync(ct);
+        checks["postgres"] = canConnect ? "ok" : "unreachable";
+        ready = ready && canConnect;
+    }
+    catch (Exception)
+    {
+        checks["postgres"] = "unreachable";
+        ready = false;
+    }
+
+    // Redis arrives with the worker. Until it is configured, say so rather than pretend.
+    var redis = config["REDIS_URL"] ?? config.GetConnectionString("Redis");
+    checks["redis"] = string.IsNullOrWhiteSpace(redis) ? "not configured" : "configured";
+
+    return ready
+        ? Results.Ok(new { status = "ready", checks })
+        : Results.Json(new { status = "not ready", checks }, statusCode: StatusCodes.Status503ServiceUnavailable);
+})
+    .WithName("Ready")
+    .WithSummary("Readiness: the dependencies this instance needs to serve traffic.")
+    .Produces(StatusCodes.Status200OK)
+    .Produces(StatusCodes.Status503ServiceUnavailable);
+
 app.MapAuthEndpoints();
 app.MapCatalogEndpoints();
 app.MapInvoiceEndpoints();

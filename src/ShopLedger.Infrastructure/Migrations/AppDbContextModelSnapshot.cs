@@ -354,6 +354,43 @@ namespace ShopLedger.Infrastructure.Migrations
                     b.ToTable("Shops");
                 });
 
+            modelBuilder.Entity("ShopLedger.Domain.DailyDigest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<int>("LowStockCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("ShopId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("UnpaidInvoiceCount")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("UnpaidTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ShopId", "Date")
+                        .IsUnique();
+
+                    b.ToTable("DailyDigests");
+                });
+
             modelBuilder.Entity("ShopLedger.Domain.ShopCounter", b =>
                 {
                     b.Property<Guid>("ShopId")

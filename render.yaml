@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: shop-ledger-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: Seed__Demo
+        value: "true"
+      - key: Jwt__SigningKey
+        generateValue: true
+      - key: ConnectionStrings__Default
+        fromDatabase:
+          name: shop-ledger-db
+          property: connectionString
+
+databases:
+  - name: shop-ledger-db
+    plan: free
+    databaseName: shopledger
+    user: shopledger

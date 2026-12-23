@@ -1,0 +1,25 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using ShopLedger.Domain;
+using ShopLedger.Infrastructure;
+using ShopLedger.Infrastructure.Jobs;
+using ShopLedger.Worker;
+using StackExchange.Redis;
+
+var builder = Host.CreateApplicationBuilder(args);
+
+builder.Services.AddSingleton<ICurrentUser, WorkerCurrentUser>();
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+builder.Services.AddScoped<DigestJob>();
+
+var redisUrl = builder.Configuration["REDIS_URL"]
+               ?? builder.Configuration.GetConnectionString("Redis")
+               ?? "localhost:6379";
+
+builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisUrl));
+
+builder.Services.AddSingleton<DigestQueue>();
+builder.Services.AddHostedService<DigestWorker>();
+builder.Services.AddHostedService<DigestScheduler>();
+
+await builder.Build().RunAsync();

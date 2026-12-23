@@ -1,0 +1,118 @@
+# Shop Ledger API · دفتر المحل
+
+Accounts, stock, invoices and payments for a small shop, as a REST API. Arabic-first data, English API surface, built for the kind of shop that keeps its books in a notebook today.
+
+ASP.NET Core 10 (LTS) · EF Core 10 · PostgreSQL · JWT with rotating refresh tokens · xUnit + Testcontainers · Docker · GitHub Actions.
+
+## What it does
+
+- Products with stock, cost and sale price, per-shop SKUs, soft delete, low-stock filter.
+- Customers with phone numbers.
+- Invoices with lines, a server-computed total and a discount; issuing moves stock; voiding puts it back.
+- Payments that move an invoice to `PartiallyPaid` and then `Paid`, with overpayment refused.
+- Per-shop invoice numbering, idempotent creation, and a state machine that refuses impossible transitions.
+
+## Run it
+
+```bash
+docker compose up --build
+```
+
+The API waits for PostgreSQL, applies migrations, seeds one demo shop, and listens on `http://localhost:8080`. Swagger is at `/swagger`, the health probe at `/health`.
+
+**Demo accounts** (seeded):
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Owner | `demo@shopledger.dev` | `Demo@12345` |
+| Staff (cashier) | `cashier@shopledger.dev` | `Cashier@12345` |
+
+The seeded shop is «بقالة النور - سموحة», a mini-market in Alexandria: 24 products with real Egyptian brands, units and shelf prices, and six customers.
+
+### One invoice, one payment, one void — without guessing anything
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"demo@shopledger.dev","password":"Demo@12345"}' | jq -r .accessToken)
+
+PRODUCT=$(curl -s "http://localhost:8080/api/products?pageSize=1" -H "Authorization: Bearer $TOKEN" | jq -r '.items[0].id')
+
+INVOICE=$(curl -s -X POST http://localhost:8080/api/invoices \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: demo-$(date +%s)" \
+  -d "{\"lines\":[{\"productId\":\"$PRODUCT\",\"quantity\":2}]}")
+echo "$INVOICE" | jq '{number, status, total}'
+
+ID=$(echo "$INVOICE" | jq -r .id)
+
+curl -s -X POST "http://localhost:8080/api/invoices/$ID/payments" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"amount":10,"method":"Cash"}' | jq '{status, paidAmount}'
+
+curl -s -X POST "http://localhost:8080/api/invoices/$ID/void" -H "Authorization: Bearer $TOKEN" | jq .
+```
+
+## The decisions worth asking about
+
+**Tenancy comes from the token, and is re-checked against the membership row.** The shop id is a signed claim, but every request loads the caller's `ShopMembers` row and compares the role, so a token issued before a role change stops working. An EF Core global query filter is the second layer, not the defence. A test proves a second shop gets 404 — not 403 — for another shop's invoice id.
+
+**Invoice numbers are allocated inside the invoice transaction.** One counter row per shop, locked with `UPDATE … RETURNING`, so the number is never handed out before the commit that uses it. Gaps are allowed and mean a failed attempt, never a deleted invoice; numbers are never reused.
+
+**The invoice is a state machine, not a status string.** `Draft → Issued → PartiallyPaid → Paid`, with `Voided` reachable from `Draft`, `Issued` and `PartiallyPaid` only while nothing has been paid. `Paid` is terminal: correcting a paid invoice needs a credit note, which this version does not have. Reversing stock twice is blocked by a unique index on `(ReferenceType, ReferenceId, ProductId, Reason)`, not by a check in code.
+
+**Stock concurrency uses PostgreSQL `xmin`.** `Product.Version` is a `uint` mapped as a row version, so two invoices racing for the last unit cannot both succeed: one gets 201, the other 409. The invoice transaction runs through EF's execution strategy, which retries deadlocks and serialization failures; a genuine version mismatch is never retried, it becomes a 409.
+
+**Money is `decimal(18,2)` and is computed on the server.** Line total = `round(quantity × unit price, 2, away from zero)`; the subtotal is the sum of the rounded line totals; the discount is rounded once and capped at the subtotal. Prices are VAT-inclusive, which is how Egyptian retail prices are quoted, so there is no tax line in this version.
+
+**Idempotency.** `POST /api/invoices` accepts an `Idempotency-Key` header; the same key returns the same invoice and moves stock once.
+
+## API
+
+| Method | Route | Notes |
+| --- | --- | --- |
+| POST | `/api/auth/register` | Creates the user and their shop |
+| POST | `/api/auth/login` | Access token (15 min) + refresh token (7 days) |
+| POST | `/api/auth/refresh` | Rotates; replaying a spent token revokes the family |
+| POST | `/api/auth/logout` | Revokes a refresh token |
+| GET | `/api/auth/me` | The signed-in user and their shop |
+| GET | `/api/products` | `search`, `sort=name\|price\|stock\|newest`, `lowStockOnly`, `page`, `pageSize` (max 100) |
+| GET/POST/PUT/DELETE | `/api/products/{id}` | Writes are owner-only; delete is soft and refused while stock remains |
+| POST | `/api/products/{id}/stock` | Adjustment with a reason; refused below zero |
+| GET/POST/PUT/DELETE | `/api/customers` | Delete is owner-only and refused when invoices exist |
+| POST | `/api/invoices` | `Idempotency-Key` supported |
+| GET | `/api/invoices` | `from`, `to`, `status`, `customerId`, paged |
+| GET | `/api/invoices/{id}` | |
+| POST | `/api/invoices/{id}/payments` | Partial or full; overpayment refused |
+| POST | `/api/invoices/{id}/void` | Returns stock; refused once anything is paid |
+| GET | `/health` | Database probe |
+
+Every list is paged and capped at 100. Errors are RFC 7807 ProblemDetails with a `traceId`.
+
+## Tests
+
+19 tests, xUnit, against **real PostgreSQL** — SQLite and the in-memory provider cannot test `xmin`, transactions or unique indexes, so they are not used anywhere.
+
+```bash
+TEST_POSTGRES="Host=localhost;Port=5432;Database=shopledger_tests;Username=postgres;Password=postgres" \
+  dotnet test tests/ShopLedger.Tests
+```
+
+With no `TEST_POSTGRES`, the fixture starts PostgreSQL through Testcontainers instead.
+
+Covered: login and refresh rotation with reuse detection, validation errors, duplicate email, role enforcement (staff cannot create products), tenant isolation, paging caps, delete-with-stock refusal, invoice totals and stock movement, overselling, idempotent retries, void and double-void, the payment state machine, and a race test where two invoices compete for the last unit and exactly one wins.
+
+**Not covered:** no payment gateway to test; no load or performance tests; no browser tests. CI builds the Docker image but does not deploy it.
+
+## Deploying
+
+`render.yaml` describes a free Render web service plus a free PostgreSQL, with the JWT key generated by the platform. The free web service sleeps after 15 minutes idle, so the first request after a quiet spell takes around 50 seconds — that is the free tier, not the API.
+
+## Layout
+
+```
+src/ShopLedger.Domain          entities, the invoice state machine, the money rules
+src/ShopLedger.Infrastructure  EF Core, security, services, seeder, migrations
+src/ShopLedger.Api             minimal API endpoints, auth wiring, error mapping
+tests/ShopLedger.Tests         xUnit against real PostgreSQL
+```

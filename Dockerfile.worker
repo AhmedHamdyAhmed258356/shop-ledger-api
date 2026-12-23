@@ -1,0 +1,15 @@
+# Build the worker on its own so the API image stays as small as it was.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY *.slnx ./
+COPY src/ShopLedger.Domain/ShopLedger.Domain.csproj src/ShopLedger.Domain/
+COPY src/ShopLedger.Infrastructure/ShopLedger.Infrastructure.csproj src/ShopLedger.Infrastructure/
+COPY src/ShopLedger.Worker/ShopLedger.Worker.csproj src/ShopLedger.Worker/
+RUN dotnet restore src/ShopLedger.Worker/ShopLedger.Worker.csproj
+COPY src/ src/
+RUN dotnet publish src/ShopLedger.Worker/ShopLedger.Worker.csproj -c Release -o /app --no-restore
+
+FROM mcr.microsoft.com/dotnet/runtime:10.0 AS final
+WORKDIR /app
+COPY --from=build /app ./
+ENTRYPOINT ["dotnet", "ShopLedger.Worker.dll"]

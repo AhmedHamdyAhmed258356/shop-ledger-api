@@ -32,7 +32,17 @@ public sealed class DigestScheduler : BackgroundService
         // empty shop list at startup is retried rather than treated as "nothing to do today".
         for (var attempt = 0; attempt < 20; attempt++)
         {
-            if (await EnqueueTodayAsync(stoppingToken) > 0) break;
+            try
+            {
+                if (await EnqueueTodayAsync(stoppingToken) > 0) break;
+            }
+            catch (Exception ex)
+            {
+                // A host that stops on the first transient database error is a host that never
+                // recovers; retry instead and log what happened.
+                _logger.LogWarning(ex, "Could not enqueue the digest yet (attempt {Attempt}).", attempt + 1);
+            }
+
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
 

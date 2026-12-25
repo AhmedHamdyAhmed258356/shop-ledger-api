@@ -8,7 +8,7 @@ A shop that keeps its books in a notebook loses money in three places: stock tha
 **Health:** <https://shop-ledger-api-production.up.railway.app/health>
 **Sign in:** `demo@shopledger.dev` / `Demo@12345` (the seeded shop is «بقالة النور - سموحة», 24 products). It is on a free host; measured after ten minutes of quiet, the next request still answered in 0.31s.
 
-[![ci](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/ci.yml)
+[![ci](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/ci.yml) [![integration](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/integration.yml/badge.svg)](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/workflows/integration.yml)
 
 ASP.NET Core 10 (LTS) · EF Core 10 · PostgreSQL · JWT with rotating refresh tokens · xUnit + Testcontainers · Docker · GitHub Actions.
 
@@ -60,6 +60,34 @@ curl -s -X POST "http://localhost:8080/api/invoices/$ID/payments" \
 
 curl -s -X POST "http://localhost:8080/api/invoices/$ID/void" -H "Authorization: Bearer $TOKEN" | jq .
 ```
+
+## The worker, the queue, and one trace across two processes
+
+Some work does not belong inside a request. The daily digest — what is at or below its reorder level, and what has been unpaid for more than a week — is built by a separate worker process, and the request that asks for it returns `202 Accepted` at once.
+
+- `POST /api/digests/run` pushes a job onto a Redis list. The worker moves it to a `processing` list while it works and removes it only after the write commits, so a worker that dies mid-job leaves the message where the next start will find it and put it back. Two lists and a move, not a broker.
+- The job is idempotent through the unique index on `(ShopId, Date)`: asking twice for the same day writes nothing the second time.
+- `GET /ready` reports the database and the queue, so a host can tell a live instance from a ready one.
+
+The trace is the part worth looking at. There is no HTTP hop between the API and the worker, so the trace context travels inside the message: the API writes `Activity.Current.Id` into the job, and the worker starts its `digest.run` span with that as the parent. Both hosts export OTLP to the same collector, which is what makes one request and the job it caused show up as a single trace across two processes.
+
+```bash
+docker compose up -d db redis jaeger api worker
+# then open http://localhost:16686, pick shop-ledger-api, and find the trace with two services
+```
+
+The integration workflow does not take that on trust. On every push it brings the whole stack up, asks for a digest through the API, then queries Jaeger until it finds a trace containing both `shop-ledger-api` and `shop-ledger-worker`; the run fails if none appears. One from [run 51784478799](https://github.com/AhmedHamdyAhmed258356/shop-ledger-api/actions/runs/51784478799):
+
+```
+POST /api/digests/run -> 202
+trace 76c6b03282cb923d74ec48c9930aad73 contains both shop-ledger-api and shop-ledger-worker
+services in this trace: shop-ledger-api, shop-ledger-worker
+spans:
+  digest.run  [shop-ledger-worker]
+  POST /api/digests/run  [shop-ledger-api]
+```
+
+**What this does not claim:** the trace proves the parent/child link and the two span names. There are no metrics or log correlation here, and no sampling or retention policy is configured — it is tracing you can look at, not an observability platform.
 
 ## The decisions worth asking about
 
@@ -149,5 +177,6 @@ The web service may sleep after a long idle period. Measured: ten minutes of qui
 src/ShopLedger.Domain          entities, the invoice state machine, the money rules
 src/ShopLedger.Infrastructure  EF Core, security, services, seeder, migrations
 src/ShopLedger.Api             minimal API endpoints, auth wiring, error mapping
+src/ShopLedger.Worker          the digest queue consumer
 tests/ShopLedger.Tests         xUnit against real PostgreSQL
 ```

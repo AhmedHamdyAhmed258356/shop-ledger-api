@@ -45,9 +45,6 @@ services:
     ports:
       - "8080:8080"
 
-volumes:
-  shopledger-data:
-
   worker:
     build:
       context: .
@@ -63,3 +60,6 @@ volumes:
       Jwt__SigningKey: local-docker-signing-key-0123456789abcdef
       REDIS_URL: redis:6379
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+
+volumes:
+  shopledger-data:

@@ -1,0 +1,76 @@
+name: integration
+
+# The unit tests prove the code compiles and the rules hold. This proves the thing actually
+# runs: Postgres, Redis, the API and the worker, brought up together, with a real digest
+# written by the worker and read back out of the database.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  composed-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start Postgres and Redis
+        run: docker compose up -d db redis
+
+      - name: Wait for Postgres
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose exec -T db pg_isready -U postgres -d shopledger >/dev/null 2>&1; then
+              echo "postgres ready"; exit 0
+            fi
+            sleep 2
+          done
+          echo "postgres never became ready"; docker compose logs db; exit 1
+
+      - name: Build and start the API and the worker
+        run: docker compose up -d --build api worker
+
+      - name: Wait for readiness
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/ready || true)
+            echo "ready: $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 3
+          done
+          echo "API never became ready"; docker compose logs api; exit 1
+
+      - name: Wait for the worker to write a digest
+        run: |
+          for i in $(seq 1 40); do
+            count=$(docker compose exec -T db psql -U postgres -d shopledger -tAc 'select count(*) from "DailyDigests";' | tr -d '[:space:]')
+            echo "digests written: $count"
+            if [ "$count" != "0" ]; then exit 0; fi
+            sleep 3
+          done
+          echo "the worker never wrote a digest"
+          docker compose logs worker
+          exit 1
+
+      - name: Show what the worker wrote
+        run: |
+          docker compose exec -T db psql -U postgres -d shopledger -c \
+            'select "ShopId", "Date", "LowStockCount", "UnpaidInvoiceCount", "UnpaidTotal" from "DailyDigests";'
+          docker compose logs worker | tail -20
+
+      - name: Queue is empty and nothing is stuck in flight
+        run: |
+          pending=$(docker compose exec -T redis redis-cli LLEN shopledger:digest:pending | tr -d '[:space:]')
+          processing=$(docker compose exec -T redis redis-cli LLEN shopledger:digest:processing | tr -d '[:space:]')
+          echo "pending=$pending processing=$processing"
+          [ "$pending" = "0" ] && [ "$processing" = "0" ]
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail=120
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

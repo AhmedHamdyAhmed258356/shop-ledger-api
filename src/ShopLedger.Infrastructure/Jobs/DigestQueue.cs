@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using StackExchange.Redis;
 
@@ -28,7 +29,10 @@ public sealed class DigestQueue
 
     public async Task EnqueueAsync(DigestJobMessage message, CancellationToken ct = default)
     {
-        await _redis.GetDatabase().ListLeftPushAsync(Pending, message.ToJson());
+        // There is no HTTP hop to the worker, so the trace context has to travel inside the
+        // message. Capture it at enqueue time; the consumer starts its span as a child of this.
+        var withTrace = message with { TraceParent = message.TraceParent ?? Activity.Current?.Id };
+        await _redis.GetDatabase().ListLeftPushAsync(Pending, withTrace.ToJson());
     }
 
     public async Task<DigestJobMessage?> ReserveAsync(TimeSpan timeout, CancellationToken ct = default)

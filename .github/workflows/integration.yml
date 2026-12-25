@@ -67,6 +67,46 @@ jobs:
           echo "pending=$pending processing=$processing"
           [ "$pending" = "0" ] && [ "$processing" = "0" ]
 
+
+      - name: One trace, from the HTTP request to the job the worker ran
+        run: |
+          TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"demo@shopledger.dev","password":"Demo@12345"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["accessToken"])')
+
+          echo "enqueueing a digest from inside a request:"
+          curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8080/api/digests/run \
+            -H "Authorization: Bearer $TOKEN"
+
+          for i in $(seq 1 20); do
+            sleep 3
+            TRACE=$(curl -s "http://localhost:16686/api/traces?service=shop-ledger-api&limit=20" \
+              | python3 -c '
+import json,sys
+traces = json.load(sys.stdin).get("data") or []
+for t in traces:
+    services = {p["serviceName"] for p in t.get("processes", {}).values()}
+    if "shop-ledger-api" in services and "shop-ledger-worker" in services:
+        print(t["traceID"]); break
+' )
+            if [ -n "$TRACE" ]; then
+              echo "trace $TRACE contains both services"
+              echo "$TRACE" > /tmp/trace-id
+              curl -s "http://localhost:16686/api/traces/$TRACE" | python3 -c '
+import json,sys
+t = json.load(sys.stdin)["data"][0]
+names = sorted({p["serviceName"] for p in t["processes"].values()})
+print("services in this trace:", names)
+print("spans:", [(s["operationName"], t["processes"][s["processID"]]["serviceName"]) for s in t["spans"]])
+'
+              exit 0
+            fi
+            echo "no combined trace yet (attempt $i)"
+          done
+          echo "no trace joined the API request to the worker job"
+          docker compose logs api worker | tail -60
+          exit 1
+
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail=120

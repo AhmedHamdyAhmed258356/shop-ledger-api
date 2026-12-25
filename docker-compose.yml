@@ -42,6 +42,7 @@ services:
       Jwt__SigningKey: local-docker-signing-key-0123456789abcdef
       Seed__Demo: "true"
       REDIS_URL: redis:6379
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
     ports:
       - "8080:8080"
 

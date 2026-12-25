@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using ShopLedger.Domain;
 using ShopLedger.Infrastructure;
 using ShopLedger.Infrastructure.Jobs;
+using ShopLedger.Infrastructure.Telemetry;
 using ShopLedger.Worker;
 using StackExchange.Redis;
 
@@ -12,6 +13,7 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddSingleton<ICurrentUser, WorkerCurrentUser>();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
 builder.Services.AddScoped<DigestJob>();
+builder.Services.AddShopLedgerTelemetry(builder.Configuration, "shop-ledger-worker");
 
 var redisUrl = builder.Configuration["REDIS_URL"]
                ?? builder.Configuration.GetConnectionString("Redis")

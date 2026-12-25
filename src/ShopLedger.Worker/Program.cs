@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using ShopLedger.Domain;
 using ShopLedger.Infrastructure;
@@ -23,4 +24,15 @@ builder.Services.AddSingleton<DigestQueue>();
 builder.Services.AddHostedService<DigestWorker>();
 builder.Services.AddHostedService<DigestScheduler>();
 
-await builder.Build().RunAsync();
+var host = builder.Build();
+
+// The worker is self-sufficient: it applies migrations itself, so it does not matter whether it
+// starts before or after the API. Without this the first query races the API's migration and
+// dies with 'relation "Shops" does not exist'.
+using (var scope = host.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    await db.Database.MigrateAsync();
+}
+
+await host.RunAsync();

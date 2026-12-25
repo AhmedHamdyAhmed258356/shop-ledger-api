@@ -11,6 +11,8 @@ using ShopLedger.Api.Endpoints;
 using ShopLedger.Domain;
 using ShopLedger.Infrastructure;
 using ShopLedger.Infrastructure.Auth;
+using ShopLedger.Infrastructure.Telemetry;
+using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -20,6 +22,8 @@ builder.Host.UseSerilog((context, _, configuration) => configuration
     .WriteTo.Console());
 
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+builder.Services.AddShopLedgerTelemetry(builder.Configuration, "shop-ledger-api");
+builder.Services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddAspNetCoreInstrumentation());
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();

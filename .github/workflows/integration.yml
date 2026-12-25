@@ -16,8 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start Postgres and Redis
-        run: docker compose up -d db redis
+      - name: Start Postgres, Redis and Jaeger
+        run: docker compose up -d db redis jaeger
 
       - name: Wait for Postgres
         run: |
@@ -28,6 +28,16 @@ jobs:
             sleep 2
           done
           echo "postgres never became ready"; docker compose logs db; exit 1
+
+      - name: Wait for Jaeger
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:16686/api/services >/dev/null; then
+              echo "jaeger is answering"; exit 0
+            fi
+            sleep 2
+          done
+          echo "jaeger never answered"; docker compose logs jaeger; exit 1
 
       - name: Build and start the API and the worker
         run: docker compose up -d --build api worker
@@ -90,7 +100,9 @@ jobs:
           done
           if [ -z "$TRACE" ]; then
             echo "no trace joined the API request to the worker job"
+            docker compose ps
             echo "services Jaeger knows about:"; curl -s http://localhost:16686/api/services | jq -r '.data[]' || true
+            docker compose logs jaeger | tail -30
             docker compose logs api worker | tail -60
             exit 1
           fi

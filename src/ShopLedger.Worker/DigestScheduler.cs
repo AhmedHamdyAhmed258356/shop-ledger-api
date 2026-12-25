@@ -28,7 +28,13 @@ public sealed class DigestScheduler : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await EnqueueTodayAsync(stoppingToken);
+        // On a cold stack the worker can start before the API has migrated and seeded, so an
+        // empty shop list at startup is retried rather than treated as "nothing to do today".
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            if (await EnqueueTodayAsync(stoppingToken) > 0) break;
+            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+        }
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -47,7 +53,7 @@ public sealed class DigestScheduler : BackgroundService
         return delay < TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : delay;
     }
 
-    private async Task EnqueueTodayAsync(CancellationToken ct)
+    private async Task<int> EnqueueTodayAsync(CancellationToken ct)
     {
         using var scope = _scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -61,5 +67,6 @@ public sealed class DigestScheduler : BackgroundService
         }
 
         _logger.LogInformation("Enqueued {Count} digest(s) for {Date}.", shops.Count, today);
+        return shops.Count;
     }
 }
